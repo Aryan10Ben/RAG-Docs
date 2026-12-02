@@ -1,5 +1,5 @@
 import { ANSWER_MODEL, bad, cosine, gateway, json, safeText } from "../lib/rag.js";
-import { extractiveAnswer, lexicalEmbedding, LOCAL_MODEL } from "../lib/local-retrieval.js";
+import { extractiveAnswer, lexicalEmbedding, isOverviewQuestion, lexicalMatchCount, relevantSnippet, LOCAL_MODEL } from "../lib/local-retrieval.js";
 import { DEFAULT_GROQ_MODEL, generateWithGroq } from "../lib/groq.js";
 import { DEFAULT_GEMINI_MODEL, generateWithGemini } from "../lib/gemini.js";
 
@@ -32,34 +32,45 @@ export async function POST(request) {
     Number.isInteger(item.page) && item.page > 0 && item.page <= 80
   );
   if (!valid) return bad("Invalid document index. Please re-upload the PDF.");
+  const overview = isOverviewQuestion(question);
   const questionVector = lexicalEmbedding(question);
   const ranked = chunks.map((item) => ({
     filename: safeText(item.filename, 160),
     page: item.page,
     text: safeText(item.text, 1100),
     score: cosine(questionVector, item.embedding),
-  })).sort((a, b) => b.score - a.score);
-  const hits = ranked.slice(0, 4);
-  const isSummary = /\b(summarize|summary|overview|key points|main ideas)\b/i.test(question);
-  if (!hits.length || (!isSummary && hits[0].score < .09)) {
+    matches: lexicalMatchCount(question, item.text),
+  })).sort((a, b) => overview
+    ? b.score - a.score
+    : b.matches - a.matches || b.score - a.score);
+  // A short query may have a very low cosine score even if its exact answer
+  // appears in a long passage. Don't reject it with a fixed .09 threshold.
+  // For specific questions we still require meaningful lexical overlap.
+  const hits = (overview ? ranked : ranked.filter((item) => item.matches > 0)).slice(0, 4);
+  if (!hits.length) {
     return json({
-      answer: "I couldn't find that information in the uploaded PDF.",
+      answer: "I found your uploaded PDF, but I couldn't find an answer to that question in its text. Try asking for an overview or using words from the document.",
       sources: [],
       answer_mode: "extractive",
       retrieval: { method: "lexical vector cosine", embedding_model: LOCAL_MODEL },
     });
   }
   const sources = hits.map(({ filename, page, text, score }) => ({
-    filename, page, snippet: text.slice(0, 280), score: Math.round(score * 1000) / 1000,
+    filename, page,
+    snippet: relevantSnippet(question, text),
+    score: Math.round(score * 1000) / 1000,
   }));
   const base = { sources, retrieval: { method: "lexical vector cosine", embedding_model: LOCAL_MODEL } };
 
   // LLM generation is explicitly opt-in; public demo traffic must not silently use paid inference.
   const provider = process.env.RAG_GENERATION_PROVIDER || "extractive";
   if (provider !== "vercel-gateway" && provider !== "groq" && provider !== "gemini") {
+    const answer = extractiveAnswer(question, hits);
+    const grounded = !answer.includes("couldn't find") && !answer.includes("could not extract");
     return json({
       ...base,
-      answer: extractiveAnswer(question, hits),
+      answer,
+      sources: grounded ? sources : [],
       answer_mode: "extractive",
     });
   }
