@@ -16,7 +16,7 @@ const ALIASES = new Map(Object.entries({
 }));
 
 export function terms(value) {
-  const matches = String(value || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const matches = String(value || "").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
   return matches.filter((term) => term.length > 1 && !STOPWORDS.has(term)).map((term) => {
     // Light English stemming; other scripts stay intact.
     if (/^[a-z0-9]+$/.test(term)) {
