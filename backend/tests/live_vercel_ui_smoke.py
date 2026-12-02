@@ -107,6 +107,12 @@ async def run():
         await expect(page.locator(".answer-content > p").last).to_contain_text("73", timeout=65000)
         await expect(page.locator(".evidence-item summary").last).to_contain_text("Page 1")
         print("PASS: A second question returns the other correct PDF fact", flush=True)
+        for broad_question in ("What is this PDF about?", "Explain this document", "What are the key findings?"):
+            await page.locator("#document-question").fill(broad_question)
+            await page.get_by_role("button", name="Ask", exact=True).click()
+            await expect(page.locator(".answer-content > p").last).to_contain_text("Selected excerpts from your PDF", timeout=65000)
+            await expect(page.locator(".evidence-item summary").last).to_contain_text("Page 1")
+        print("PASS: Broad PDF questions return grounded excerpts and cited pages", flush=True)
         # Unsupported questions should say so rather than hallucinate a fact.
         await page.locator("#document-question").fill("What is the capital of planet Zogoria?")
         await page.get_by_role("button", name="Ask", exact=True).click()
