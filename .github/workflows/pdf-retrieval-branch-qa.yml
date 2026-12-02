@@ -1,0 +1,40 @@
+name: PDF retrieval fix preview acceptance
+
+on:
+  push:
+    branches: [fix/pdf-question-retrieval]
+    paths: [.github/workflows/pdf-retrieval-branch-qa.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    name: Browser and live API regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RAG_API_URL: https://sourcelens-8mfyy5ef6-aryan-ben-project.vercel.app
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install verification dependencies
+        run: python -m pip install requests reportlab playwright
+      - name: Test real PDF extraction, indexing and sourced answers on preview
+        run: python backend/tests/live_vercel_rag_smoke.py
+      - name: Install browser
+        run: python -m playwright install --with-deps chromium
+      - name: Verify browse, upload, broad question answers, citations, unsupported questions and mobile
+        run: python backend/tests/live_vercel_ui_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sourcelens-retrieval-fix-proof
+          path: |
+            sourcelens-kinetic-hero.png
+            sourcelens-desktop-proof.png
+            sourcelens-drag-drop-proof.png
+            sourcelens-mobile-proof.png
+          if-no-files-found: ignore
