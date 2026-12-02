@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lexicalEmbedding, extractiveAnswer, LOCAL_MODEL } from "../lib/local-retrieval.js";
+import { lexicalEmbedding, extractiveAnswer, LOCAL_MODEL, isOverviewQuestion, lexicalMatchCount } from "../lib/local-retrieval.js";
 import { POST as indexPdf } from "../api/index.js";
 import { POST as askPdf } from "../api/ask.js";
 
@@ -67,4 +67,59 @@ test("simple document summary is explicitly extractive", () => {
   const answer = extractiveAnswer("Summarize this document", [chunk]);
   assert.match(answer, /Silver Compass/);
   assert.match(answer, /p\. 1/);
+});
+
+test("broad PDF questions return grounded excerpts instead of false not-found", async () => {
+  const indexed = (await (await indexPdf(request("/api/index", {chunks:[chunk]}))).json()).indexed;
+  for (const question of [
+    "What is this PDF about?",
+    "Explain this document",
+    "Give me a summary",
+    "What are the key findings?",
+    "Explain the main ideas",
+  ]) {
+    assert.equal(isOverviewQuestion(question), true, question);
+    const response = await askPdf(request("/api/ask", {question, chunks:indexed}));
+    assert.equal(response.status, 200);
+    const answer = await response.json();
+    assert.equal(answer.answer_mode, "extractive");
+    assert.match(answer.answer, /Selected excerpts from your PDF/);
+    assert.match(answer.answer, /Silver Compass/);
+    assert.ok(answer.sources.some((source) => source.filename === "test.pdf" && source.page === 1));
+  }
+});
+
+test("natural wording for purpose matches an objective in source text", async () => {
+  const source = {filename:"objectives.pdf",page:2,text:"The primary objective of the project is to reduce energy consumption in freight transport. A pilot evaluated the existing system."};
+  const indexed = (await (await indexPdf(request("/api/index", {chunks:[source]}))).json()).indexed;
+  const response = await askPdf(request("/api/ask", {question:"What is the purpose of this project?",chunks:indexed}));
+  const answer = await response.json();
+  assert.match(answer.answer,/objective of the project is to reduce energy consumption/);
+  assert.equal(answer.sources[0].page,2);
+});
+
+test("long text with one relevant term is not discarded by an arbitrary cosine threshold", async () => {
+  const filler = Array.from({length:120},(_,i)=>"term"+String(i).padStart(3,"0")).join(" ");
+  const source = {filename:"long.pdf",page:7,text:"The background includes " + filler + ". The beacon identifier is FALCON-713."};
+  assert.ok(source.text.length <= 1100);
+  const indexed = (await (await indexPdf(request("/api/index", {chunks:[source]}))).json()).indexed;
+  const response = await askPdf(request("/api/ask", {question:"What is the beacon?",chunks:indexed}));
+  const answer = await response.json();
+  assert.match(answer.answer,/FALCON-713/);
+  assert.equal(answer.sources[0].page,7);
+  assert.match(answer.sources[0].snippet,/FALCON-713/, "source snippet should show the answer even if the fact is near the end of a chunk");
+});
+
+test("unsupported question still abstains without exposing misleading citations", async () => {
+  const indexed = (await (await indexPdf(request("/api/index", {chunks:[chunk]}))).json()).indexed;
+  const response = await askPdf(request("/api/ask", {question:"Where was planet Zogoria founded?",chunks:indexed}));
+  const answer = await response.json();
+  assert.match(answer.answer,/couldn't find/i);
+  assert.deepEqual(answer.sources,[]);
+});
+
+test("readable non-English text can be indexed without discarding combining marks", () => {
+  const sentence = "परियोजना का उद्देश्य ऊर्जा की बचत करना है।";
+  assert.equal(lexicalEmbedding(sentence).length,512);
+  assert.ok(lexicalMatchCount("परियोजना का उद्देश्य क्या है?",sentence)>0);
 });
